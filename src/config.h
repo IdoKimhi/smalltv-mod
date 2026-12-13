@@ -159,8 +159,8 @@
 // ---------------------------------------------------------------------------
 #define BTN_ACT_NONE       0   // do nothing
 #define BTN_ACT_SCREEN_OFF 1   // blink the backlight off for ~1 s
-#define BTN_ACT_HOME       2   // jump to the first page and resume the carousel
-#define BTN_ACT_NEXT       3   // next page, and pause the carousel auto-rotation
+#define BTN_ACT_HOME       2   // jump to the first page (the theme, if compiled in) and resume the carousel
+#define BTN_ACT_NEXT       3   // next page, and pause the carousel auto-rotation for BTN_PAUSE_MS
 #define BTN_ACT_NETINFO    4   // show the network / IP screen briefly
 #define BTN_ACT_WAKE       5   // wake the screen to normal brightness briefly (e.g. from night mode)
 #define BTN_ACT_ACK        6   // acknowledge the active notification (expire it now)
@@ -171,6 +171,7 @@
 #define BTN_WAKE_MS       5000 // how long a wake press keeps the screen lit
 #define BTN_CONFIRM          3 // consecutive agreeing samples required to flip state
 #define BTN_SAMPLE_MS       30 // the button task reads the pad this often (one read: see ButtonDebounce.h)
+#define BTN_PAUSE_MS    300000 // a Next-page press pauses the carousel this long (5 min)
 #define BTN_QUEUE_LEN        4 // presses waiting for the loop to run their actions
 #define BTN_TASK_STACK    2048 // bytes
 #define BTN_TASK_PRIO        2 // above the Arduino loop task (1)

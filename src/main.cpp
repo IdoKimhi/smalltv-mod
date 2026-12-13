@@ -80,7 +80,18 @@ static const size_t kModeCount = sizeof(kModes) / sizeof(kModes[0]);
 // the incoming mode: repaint from cached data, no refetch.
 static size_t   g_carIdx = 0;
 static uint32_t g_carSwitch = 0;
-static bool     g_carPaused = false;   // button paused the auto-rotation (stays put)
+static bool     g_carPaused = false;   // button paused the auto-rotation (for BTN_PAUSE_MS)
+static uint32_t g_carPausedAt = 0;     // millis() of the press that paused it
+
+// The carousel's first page: where it starts and where the Home button goes.
+// The installed theme (the dashboard) when compiled in, else the first mode.
+static size_t carouselHome() {
+#if WITH_THEME
+  for (size_t i = 0; i < kModeCount; i++)
+    if (kModes[i]->modeConst() == MODE_THEME) return i;
+#endif
+  return 0;
+}
 
 static bool carouselHas(const Settings& s, const DisplayMode* m) {
   switch (m->modeConst()) {
@@ -119,8 +130,14 @@ static void carouselNext(const Settings& s) {
 
 static DisplayMode* activeMode(const Settings& s) {
   if (s.mode == MODE_CAROUSEL && kModeCount > 0) {
-    if (g_carSwitch == 0) g_carSwitch = millis();
+    if (g_carSwitch == 0) {            // first carousel pass: start on the home page
+      g_carSwitch = millis();
+      g_carIdx = carouselHome();
+    }
     if (!carouselHas(s, kModes[g_carIdx])) carouselNext(s);   // settings changed
+    // A short press pauses the rotation for BTN_PAUSE_MS; then the page that
+    // was paused has long outstayed its dwell, so the rotation moves on at once.
+    if (g_carPaused && millis() - g_carPausedAt >= BTN_PAUSE_MS) g_carPaused = false;
     bool dwellExpired = millis() - g_carSwitch >= (uint32_t)s.carouselSec * 1000UL;
     if (g_carPaused) dwellExpired = false;   // button froze the rotation on the current page
     if (dwellExpired) {
@@ -241,11 +258,12 @@ static void buttonAckNotify() {
 static void buttonGoHome() {
   g_carPaused = false;                 // resume normal rotation
   if (g_settings.mode == MODE_CAROUSEL && kModeCount > 0) {
-    if (g_carIdx != 0) kModes[g_carIdx]->freeForRequest();   // outgoing page, as in carouselNext()
-    g_carIdx = 0;
+    const size_t home = carouselHome();
+    if (g_carIdx != home) kModes[g_carIdx]->freeForRequest();   // outgoing page, as in carouselNext()
+    g_carIdx = home;
     g_carSwitch = millis();
-    if (!carouselHas(g_settings, kModes[0])) carouselNext(g_settings);  // 0 not ticked -> first ticked
-    else kModes[0]->wake(g_settings);
+    if (!carouselHas(g_settings, kModes[home])) carouselNext(g_settings);  // home not ticked -> next ticked
+    else kModes[home]->wake(g_settings);
   } else {
     DisplayMode* m = activeMode(g_settings);
     if (m) m->invalidate(g_settings);
@@ -258,7 +276,8 @@ static void buttonNext() {
   if (g_settings.mode == MODE_HA) { g_haMode.nextPage(); return; }
 #endif
   if (g_settings.mode != MODE_CAROUSEL || kModeCount == 0) return;
-  g_carPaused = true;                  // manual navigation stops the auto-rotation
+  g_carPaused = true;                  // manual navigation pauses the auto-rotation
+  g_carPausedAt = millis();            // ...for BTN_PAUSE_MS from this press
   g_carSwitch = millis();
   carouselNext(g_settings);            // advance + wake the incoming mode
 }
@@ -581,6 +600,7 @@ void loop() {
   if (wasNotifying) {
     wasNotifying = false;
     if (g_carSwitch) g_carSwitch += g_notifyMode.heldMs();
+    if (g_carPaused) g_carPausedAt += g_notifyMode.heldMs();   // the overlay doesn't eat the pause
   }
 #else
   const bool restore = false;

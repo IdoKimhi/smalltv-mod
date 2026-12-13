@@ -197,7 +197,7 @@ small.hint{display:block;color:var(--mut);margin-top:4px;font-size:12px}
    </select>
    <label>Touch sensitivity: <span id="btnSensVal"></span>%</label>
    <input id="btnSens" type="range" min="50" max="99" oninput="btnSensVal.textContent=this.value">
-   <small class="hint">The capacitive button reads pressed when its touch value drops below this percent of the idle baseline. Lower = firmer touch needed; higher = more sensitive. Next page freezes the carousel on the current page; Home resumes it.</small>
+   <small class="hint">The capacitive button reads pressed when its touch value drops below this percent of the idle baseline. Lower = firmer touch needed; higher = more sensitive. Next page pauses the carousel on the current page for 5 minutes; Home goes back to the first page (the installed theme) and resumes it.</small>
   </div>
   <div class="card"><h2>Clock &amp; night mode</h2>
    <label>Timezone</label>
