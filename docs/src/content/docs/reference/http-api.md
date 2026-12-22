@@ -16,17 +16,17 @@ The settings page talks to the device through a small JSON API over plain HTTP, 
 | Method and route | What it does |
 |---|---|
 | `GET /` | The settings page |
-| `GET /api/config` | The settings as JSON, without passwords or the WireGuard private key, plus `features` (which of `ticker`, `usage`, `radar`, `rain`, `ha`, `theme`, `wireguard` and `button` the build has) and `chip` (`esp8266`, `esp32c2` or `esp32`). `503` with `not enough memory` when the device cannot build the whole reply; try again |
+| `GET /api/config` | The settings as JSON, without passwords or the WireGuard private key, plus `features` (which of `ticker`, `usage`, `radar`, `rain`, `calendar`, `ha`, `theme`, `wireguard` and `button` the build has) and `chip` (`esp8266`, `esp32c2` or `esp32`). `503` with `not enough memory` when the device cannot build the whole reply; try again |
 | `POST /api/config` | Applies the settings in the JSON body and saves them. Answers `{"ok":true,"reboot":<bool>}`; `reboot` is true when the WiFi list or the hostname changed, and the device then restarts. An `ha` member says that Home Assistant needs a restart. `400` for a body that is not JSON, `503` with `not enough memory` when the device has no heap for the save, which keeps the old settings |
 | `GET /api/status` | Live device state, see [below](#the-status-reply) |
 | `GET /api/scan` | A WiFi scan: a list of up to 25 `{"ssid","rssi","enc"}` |
-| `POST /api/refresh` | Fetches every ticker now |
+| `POST /api/refresh` | Fetches every ticker now, and the rain radar and the calendar when they are not already fetching |
 | `POST /api/reboot` | Restarts the device |
 | `GET /api/rain/map` | The map under the radars: `supported` (true on the SmallTV Pro only), `present`, and with a map `bytes`, `points`, `rings`, `id`, `box` (`[lat0,lon0,lat1,lon1]`), `homeInside` (the rain radar's location), `radarInside` (the plane radar's whole screen); `buildMs` and `radarBuildMs`, the last draw of each layer. Builds with rain only. See [Map under the radar](/smalltv-mod/features/rain/#map-under-the-radar) |
 | `POST /api/rain/map` | Installs a map file, one multipart file in the field `map` (the layout is in `src/features/rain/RainMapPack.h`). The whole file is checked before it replaces the map, and both layers are drawn: `400` with `{"error":...}` otherwise (no file, larger than the limit, an invalid file, not enough storage), else the same reply as the `GET`, plus `rainBuilt` and `radarBuilt` (each layer drawn), and `rainError` or `radarError` when a layer could not be drawn (not enough memory or storage on the device, or a map file it cannot read): the map stays installed and the device tries that layer again later. A screen the map does not cover is not drawn, with no error. The login is checked once, when the upload starts |
 | `DELETE /api/rain/map` | Removes the map |
 | `GET /rainmap.js` | The page's map builder (`src/rainmap.js`), gzipped. Only on a board with the map, as are `POST` and `DELETE /api/rain/map` |
-| `POST /api/factory` | Erases every setting and restarts in SETUP MODE |
+| `POST /api/factory` | Erases every setting, switches off every theme's permission to send the device location (the installed themes stay), and restarts in SETUP MODE |
 | `POST /api/crash/clear` | Clears the last-crash record (v3.5.0 or later) |
 | `GET /api/export` | Downloads `config.json`, with the WiFi passwords and the WireGuard private key in clear text |
 | `POST /api/import` | Applies a `config.json` from the body, saves it and restarts |
@@ -37,7 +37,7 @@ The settings page talks to the device through a small JSON API over plain HTTP, 
 | `POST /api/activity?state=running\|done\|idle` | The Claude Code prompt state on the usage screen (v3.4.0 or later) |
 | `POST /api/notify` | A notification overlay, see [Notifications](/smalltv-mod/features/notify/). Answers 400 for a bad request, 429 for a full queue, and 503 (`notify: no memory`) when the device had no heap for the overlay: send it again |
 | `POST /api/ha/clear` | Wipes every Home Assistant screen from the device and deletes the broker's retained copies: `{"ok":true,"cleared":N,"broker":<bool>}` |
-| `GET /api/themes`, `POST /api/themes/install`, `/select`, `/delete` | Theme packages, see [Theme clocks](/smalltv-mod/features/themes/#http-api) |
+| `GET /api/themes`, `POST /api/themes/install`, `/select`, `/delete`, `/location` | Theme packages, see [Theme clocks](/smalltv-mod/features/themes/#http-api) |
 
 ## The status reply
 
@@ -60,10 +60,11 @@ The settings page talks to the device through a small JSON API over plain HTTP, 
 | `tickerError` | When set: `ticker: no memory`. The ticker is in use but the block that holds its prices could not be taken from the heap. It tries again on every tick, and the member goes away once the block is taken or the ticker is switched off. See [Timing and data](/smalltv-mod/features/ticker/#timing-and-data) |
 | `wg` | The tunnel: `compiledIn`, `enabled`, `up`, `held`, `badConfig`, and in a build with the client `stage`, `attempts`, `endpointIp` and `lastHandshake` (Unix time) |
 | `lastCrash` | When a record exists (ESP8266, v3.5.0 or later): `reason`, `fw`, the registers `exccause`, `epc` and `addr` when the chip recorded them, and `uptime` in seconds. From v3.13.0 also `heap`, `maxBlock`, `failSize`, `failAddr`, `lowHeap`, `lowBlk`, `trace` and `more`, each left out when not measured. See [Troubleshooting](/smalltv-mod/manual/troubleshooting/#the-screen-shows-crash) |
-| `fetchRefused`, `fetchLast` | Builds with theme clocks, once a theme data fetch has ended: fetches refused for memory since boot, and how the last one ended (`ok`, `refused` or `failed`) |
+| `fetchRefused`, `fetchLast` | Builds with theme clocks, once a theme data fetch has ended: fetches refused for memory since boot, and how the last one ended (`ok`, `refused`, `failed`, `nolocation` or `noconsent`) |
 | `tlsGate` | Once an HTTPS fetch has checked the heap (ticker, Claude usage, GitHub update): `free` and `block`, the free heap and largest block that check saw, and `skipped`, the fetches it skipped for memory since boot. A fetch starts only when the free heap covers its receive buffer, 15,700 bytes for the handshake and 5,120 bytes left for the WiFi SDK, and the largest block holds 6,400 bytes (16,000 for cash.ch) |
 | `lowHeap`, `lowBlk` | ESP8266 only: the lowest free heap and the lowest largest block since boot or the last `POST /api/crash/clear`, the same values a crash record would hold, but live. Reading the status does not reset them. A key is left out until it has a sample |
-| `uploadHeap`, `uploadBlk` | ESP8266 builds with themes, after a theme install: the free heap and the largest block at the start of the package's validation, after the running theme was released |
+| `uploadHeap`, `uploadBlk` | ESP8266 builds with themes, once an install has reached validation: the free heap and the largest block at the start of the package's validation, after the running theme was released. Any install that reaches validation sets them, a rejected one included (the reading is taken before the package is checked); a request that staged no package leaves them as they were |
 | `tickers` | One entry per ticker: `symbol`, `valid`, `error`, `retryIn` (seconds to the next attempt) after a failure, `reason` (`not enough memory for HTTPS`) when the failure is a skip for memory, and `price`, `changePct` and `basis` (`range` or `day`) once there is data |
 | `radar` | The radar's last poll: `count`, `error`, `stage`, `seenAc`, and when known `http`, `tlsRx`, `triedAgo`, `okAgo` and `url`, plus `parseError` when JSON parsing fails. See [Plane radar](/smalltv-mod/features/radar/#when-the-scope-stays-empty-on-an-esp8266) |
 | `rain` | Builds with the rain radar: `frames`, `error`, `stale` and `stage`, and when known `http`, `cropK`, `generated`, `triedAgo`, `okAgo`, `url`, the timings `drawMs`, `blitMs`, `citiesMs`, `decodeMs` with `smallMem`, the memory lows `minHeap`, `minBlk`, `minWhere`, `fsFree`, and a `wind` object once the wind arrow has fetched. See [Rain radar](/smalltv-mod/features/rain/#status) |
+| `calendar` | Builds with the calendar: `stage`, `error`, `shown`, and when known `http`, `bytes`, `fetchMs`, `events`, `unsupported`, `triedAgo`, `okAgo`. Never the feed address. See [Calendar](/smalltv-mod/features/calendar/#status) |

@@ -14,10 +14,20 @@
 //   -DARDUINOJSON_ENABLE_ARDUINO_STRING=1 -include tests/fuzz/shim/progmem.h -Itests/theme/modeshim
 //   -Itests/fuzz/shim -Isrc -Isrc/features/theme -I<ArduinoJson> tests/theme/test_mode_flow.cpp
 //   src/features/theme/ThemeMode.cpp src/features/theme/ThemePackage.cpp src/features/theme/ThemeEngine.cpp
+// The consent tests read what a fetch left in the mode (the fetched values). The standard
+// headers ThemeMode.h includes come first, so that only the mode's own members are opened.
+#include <atomic>
+#include <functional>
+#include <memory>
+#include <string>
+#include <vector>
+#define private public
 #include "ThemeMode.h"
+#undef private
 #include "Clock.h"
 #include "Gfx.h"
 #include "Platform.h"
+#include "ThemeCatalog.h"
 #include "ThemeDataClient.h"
 #include "ThemeFootprint.h"
 #include "WifiReserve.h"
@@ -42,12 +52,14 @@ static int failures = 0;
 // host's pointers and strings are twice the device's, so they are never
 // compared with the device's figures. The other tests do not look at them.
 static long g_live = 0;
+static long g_peak = 0;   // the most g_live has been since a test last set it to g_live
 static unsigned long g_news = 0;
 void* operator new(size_t n) {
   void* block = std::malloc(n + 16);
   if (!block) throw std::bad_alloc();
   *static_cast<size_t*>(block) = n;
   g_live += long(n);
+  if (g_live > g_peak) g_peak = g_live;
   ++g_news;
   return static_cast<char*>(block) + 16;
 }
@@ -89,21 +101,53 @@ bool clockNow(struct tm&) {
   return false;
 }
 // A theme's data fetch, as the test wants it (ThemeDataClient.cpp is not built
-// here). It ends at once, with the reply that the test set for the source
-// (replies[], see nineValues()), so the frame after it collects the result. It
-// needs the Wi-Fi up: a test sets WiFi.connected.
+// here). It ends at once, so the frame after it collects the result. It needs
+// the Wi-Fi up: a test sets WiFi.connected (WiFi.up is the same flag). The
+// reply is, in this order: `clientAnswer` (a success with this value for the
+// first field), or else the reply that the test set for the source (replies[],
+// see nineValues()). The location tests set replies[] to fail (startOnline).
+// It records the URL it is asked to fetch and the time of each request.
 struct Reply {
   std::vector<smalltv::ThemeValue> values;
   bool ok = true;
 };
 static Reply replies[4];
-static unsigned fetchesStarted = 0;
+static unsigned fetchesStarted = 0;             // the requests the client took
+static std::vector<std::string> fetchedUrls;   // the URL of every request that reached the client
+static std::vector<int> notedOutcomes;         // what the mode told the status (themeFetchNote)
+static bool clientTakesFetch = true;           // false: the client refuses (a short heap)
+static std::string clientAnswer;               // not empty: the request ends as a success with this value for the first field
+static std::vector<uint32_t> fetchedAt;        // the time (g_millis) of every request that reached the client
+static bool clientRecords = false;             // true: the client records the URL and the time of each request (the location tests)
+static bool clientNotes = false;              // true: the client notes how a request ended, as ThemeDataClient.cpp does (0 ok, 2 failed)
 bool startThemeDataFetch(const std::shared_ptr<smalltv::DataFetch>& request) {
+  if (clientRecords) {   // not by default: the heap tests count every byte (g_live)
+    fetchedUrls.push_back(request->source.url);
+    fetchedAt.push_back(g_millis);
+  }
+  if (!clientTakesFetch) return false;
   ++fetchesStarted;
+  if (!clientAnswer.empty()) {
+    request->values.push_back({request->source.id + "." + request->source.fields[0].id, clientAnswer});
+    request->finish(true);
+    if (clientNotes) notedOutcomes.push_back(0);
+    return true;
+  }
   const Reply& reply = replies[request->index & 3];
   request->values = reply.values;
   request->finish(reply.ok);
+  if (clientNotes) notedOutcomes.push_back(reply.ok ? 0 : 2);
   return true;
+}
+void themeFetchNote(int outcome) {
+  if (clientRecords) notedOutcomes.push_back(outcome);
+}
+// The heap gate's room for `extra` more bytes (ThemeDataClient.h): the extra bytes the mode asked for, each time.
+static std::vector<uint32_t> roomAsked;
+static bool clientHasRoom = true;               // false: the gate has no room for the fill of a URL
+bool themeFetchRoom(uint32_t extra) {
+  roomAsked.push_back(extra);
+  return clientHasRoom;
 }
 
 static Settings cfg;       // the live settings (g_settings in main.cpp)
@@ -177,6 +221,7 @@ static void plenty() { ESP.freeHeap = 60000; ESP.maxBlock = 30000; }
 
 // A new device: no theme, ample heap, nothing saved.
 static void reset(uint8_t mode, const char* themeId) {
+  WiFi.up = false;            // offline: no data fetch starts (a test of the data path sets it)
   g_themeMode.~ThemeMode();   // a device that has just booted
   new (&g_themeMode) ThemeMode();
   screen.clear();
@@ -224,6 +269,17 @@ static void installPackage(const char* id) {
   g_themeMode.forgetRefusal(id);
 }
 static void deletePackage(const char* id) { g_themeMode.forgetRefusal(id); }
+// POST /api/themes/select as ThemeWeb.cpp makes it: the check first (selectVerdict(), which runs
+// Package::validate()), the pick only if it passes. Returns the verdict; 200 is Ok.
+static smalltv::SelectVerdict selectWithCheck(const char* id) {
+  g_themeMode.release();
+  std::string error;
+  ThemeFile file;
+  file.open(String("/themes/") + id + ".stheme");
+  const smalltv::SelectVerdict verdict = smalltv::selectVerdict(file, id, error);
+  if (verdict == smalltv::SelectVerdict::Ok) selectTheme(id);
+  return verdict;
+}
 
 // ---- a theme with data sources (made from manifest text) -----------------------
 // Spec 2, two sources `w` (5 fields) and `s` (4 fields) with an interval of 10 s,
@@ -514,6 +570,60 @@ static void testASelectClearsAnEarlierRefusal() {
   CHECK(g_themeMode.refusal() == "");
   frames(500);
   CHECK(g_themeMode.error().length() == 0);
+}
+// What changed for the user with Package::validate() in the select (the second pull request of #220's
+// first step): the check needs less heap than the load, so the select can answer 200 for a package
+// that the loop then cannot run for lack of memory, where it used to answer 503 because its own load
+// ran short. That ends in the refusal that exists (ThemeMargin.h), the same one a theme gets at boot:
+//   - the check passes, the pick is made, and the running theme is dropped for the load;
+//   - the load parses, and the estimate of what the engine adds is over what the heap leaves above the
+//     Wi-Fi reserve: the theme is dropped before it is built, with the reason "not enough memory to run
+//     this theme";
+//   - the settings go back to the previous selection and are saved (the pick was never saved), the
+//     previous theme loads again, and GET /api/themes (error()) and GET /api/status (refusal()) carry
+//     the reason until the next select, install or removal of that theme.
+static void testASelectTheSmallerCheckAcceptsEndsInTheRefusal() {
+  reset(MODE_THEME, Light);
+  frames(9000);                                   // the light theme runs, and has passed
+  CHECK(g_gfx.rows > 0 && g_themeMode.error().length() == 0);
+  noRoomFor(Heavy);                               // the heap the select and the load find: enough to read a package, not to run Heavy
+  CHECK(selectWithCheck(Heavy) == smalltv::SelectVerdict::Ok);   // the answer is 200
+  CHECK(cfg.themeId == Heavy && cfg.mode == MODE_THEME && saves == 0);   // picked, not saved
+  CHECK(g_themeMode.refusal() == "");
+  const unsigned rows = g_gfx.rows;
+  frames(500);                                    // the loop: unload, parse, estimate, refuse
+  CHECK(g_themeMode.refusal() == Refused);        // the reason, for /api/status
+  CHECK(g_themeMode.error() == Refused);          // and for /api/themes
+  CHECK(cfg.themeId == Light && cfg.mode == MODE_THEME);   // the way back: the previous selection
+  CHECK(saves == 1);                              // saved once (the pick was not)
+  CHECK(g_gfx.rows > rows);                       // the previous theme runs again
+  frames(2000);
+  CHECK(g_themeMode.refusal() == Refused && saves == 1);
+  // A new pick of the same theme may try again: the refusal goes, and with room the theme runs.
+  plenty();
+  CHECK(selectWithCheck(Heavy) == smalltv::SelectVerdict::Ok);
+  CHECK(g_themeMode.refusal() == "");
+  frames(9000);
+  CHECK(cfg.themeId == Heavy && g_themeMode.error().length() == 0);
+  CHECK(saves == 2);                              // the pick that passed is saved
+}
+// The other way it can end: the check passes with a heap that is under what a load starts with
+// (ThemeMode::ParseFreeHeap). The loop does not parse then; it says it waits, and loads at once when
+// the heap is back. Nothing is refused, nothing changes in the settings, nothing crashes.
+static void testASelectTheSmallerCheckAcceptsWaitsForTheHeap() {
+  reset(MODE_THEME, Light);
+  frames(9000);
+  ESP.freeHeap = ThemeMode::ParseFreeHeap - 1;   // short of a parse
+  ESP.maxBlock = 20000;
+  CHECK(selectWithCheck(Heavy) == smalltv::SelectVerdict::Ok);
+  frames(1000);
+  CHECK(lastText() == Waiting);
+  CHECK(g_themeMode.refusal() == "" && cfg.themeId == Heavy && saves == 0);
+  const unsigned rows = g_gfx.rows;
+  plenty();
+  frames(9000);                                   // heap back: loads, passes, is saved
+  CHECK(g_gfx.rows > rows && g_themeMode.error().length() == 0);
+  CHECK(cfg.themeId == Heavy && saves == 1);
 }
 // A failed save of the picked theme is said, not silent.
 static void testAFailedSaveOfThePickIsSaid() {
@@ -1507,6 +1617,8 @@ static void testAnIdenticalFetchAllocatesNothingMore() {
   CHECK_EQUAL(identical, idleFrameAllocations());   // a frame that is told of nothing builds nothing
 }
 
+#include "test_mode_flow_location.h"
+
 int main() {
   install(Heavy, 32, 128);
   install(Light, 1, 5);
@@ -1536,6 +1648,8 @@ int main() {
   testAnotherPathDropsThePendingPick();
   testASelectStillSavesAfterThePass();
   testASelectClearsAnEarlierRefusal();
+  testASelectTheSmallerCheckAcceptsEndsInTheRefusal();
+  testASelectTheSmallerCheckAcceptsWaitsForTheHeap();
   testAFailedSaveOfThePickIsSaid();
   testASettingsChangeEndsTheWait();
   testTheWaitMessageIsDrawnOnceWhileTheTextStays();
@@ -1594,6 +1708,48 @@ int main() {
   testTheBlockIsGivenBackWhenTheThemeLeavesTheScreen();
   testAFailedFetchMakesNoBlock();
   testAChangedPackageStartsWithNoValues();
+  testALocationSourceFetchesTheFilledUrl();
+  testAChangedLocationIsUsedByTheNextFetch();
+  testNoLocationMakesNoRequest();
+  testAPlainSourceIsNeverFilled();
+  testALocationFetchRefusedByTheClientIsNotNoted();
+  testNoConsentMakesNoRequest();
+  testNoConsentIsSaidBeforeNoLocation();
+  testTheConsentOfAnotherThemeIsNotThisThemes();
+  testRevokedWhileRunningSkipsTheNextFetch();
+  testTheLoadedThemeDecides();
+  testAReinstallAsksAgain();
+  testAnotherInstallKeepsTheSwitch();
+  testADeleteClearsTheSwitch();
+  testAPlainThemeIsUnaffectedByTheConsent();
+  testATickIsFetchedWithinSeconds();
+  testTwoLocationSourcesAreFetchedOneAfterTheOther();
+  testALocationIsFetchedWithinSeconds();
+  testOneZeroCoordinateIsALocation();
+  testTheSavedLocationIsNotRounded();
+  testASkippedSourceKeepsItsValuesAndItsAge();
+  testAPlainSourceIsNotHeldUpBySkippedOneFirst();
+  testAPlainSourceIsNotHeldUpBySkippedOneSecond();
+  testAPlainSourceKeepsItsScheduleAfterTheTick();
+  testAFailureAfterATickKeepsItsSteps();
+  testASkipIsNoFailureAndKeepsTheCount();
+  testATickLoopDoesNotHammerAServerThatIsDown();
+  testATickLoopAtTheDueMomentMakesOneRequest();
+  testASuccessKeepsItsIntervalAfterUntickAndTick();
+  testASuccessOffAcrossItsDueMomentIsFetchedAtTheTick();
+  testTheWrapOfMillisKeepsTheseRules();
+  testASkippedSourceAllocatesNothingPerLook();
+  testTheStatusWordWithASkippedAndAPlainSource();
+  testALocationSourceAsksTheGateForTheRoomOfTheFill();
+  testAPlainSourceAsksNoRoom();
+  testASkippedSourceAsksNoRoom();
+  testNoRoomForTheFillRefusesTheFetchAndBuildsNoUrl();
+  testTheRoomCoversThePeakOfTheFill();
+  testAnUrlThatCannotBeFilledIsAFailedFetch();
+  testASkippedSourceKeepsTheValuesOnTheScreenAndAllocatesNothing();
+  testTheFirstValuesAfterTheTickAreOneExactBlock();
+  testTheKeptValuesOfASkippedSourceAreOnTheFirstFrameOfAReload();
+  testTheBlockIsGivenBackWhenASkippedThemeIsSwitched();
   if (failures) {
     std::printf("mode flow tests: %d failure(s)\n", failures);
     return 1;

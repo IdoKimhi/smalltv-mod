@@ -104,6 +104,19 @@ struct StatusRain {
   uint16_t windKmh = 0;               // its speed) when no arrow is shown
 };
 
+struct StatusCalendar {
+  const char* stage = "";
+  bool error = false;
+  uint8_t shown = 0;            // events kept for the screen
+  int http = 0;                 // left out when 0
+  uint32_t bytes = 0;           // body bytes of the last fetch, left out when 0
+  uint32_t fetchMs = 0;         // left out when 0
+  uint16_t events = 0;          // VEVENTs read, left out when 0
+  uint16_t unsupported = 0;     // RRULEs outside the supported set, left out when 0
+  bool hasTried = false, hasOk = false;
+  uint32_t triedAgo = 0, okAgo = 0;
+};
+
 namespace statusout {
 // `,"key":` (the key is a PSTR literal with its comma and quotes), then the value.
 template <class Out> void member(Out& out, const char* key, const char* v) {
@@ -238,11 +251,13 @@ template <class Out> void writeStatusCrash(Out& out, const CrashSnapshot& k) {
 // `,"fetchRefused":N,"fetchLast":"ok|refused|failed"`: how the theme data
 // fetches ended since boot (ThemeData.h, FetchStats). `last` is 0 until the
 // first fetch has ended, and then nothing is written; else 1 ok, 2 refused for
-// memory, 3 failed. Added after the 3.2.1 keys.
+// memory, 3 failed, 4 no location (a "location" source and no device location),
+// 5 no consent (a "location" source of a theme the user has not allowed to send
+// the location). Added after the 3.2.1 keys.
 template <class Out> void writeStatusFetch(Out& out, uint16_t refused, uint8_t last) {
   if (!last) return;
   statusout::member(out, PSTR(",\"fetchRefused\":"), refused);
-  jsonout::raw(out, last == 1 ? PSTR(",\"fetchLast\":\"ok\"") : last == 2 ? PSTR(",\"fetchLast\":\"refused\"") : PSTR(",\"fetchLast\":\"failed\""));
+  jsonout::raw(out, last == 1 ? PSTR(",\"fetchLast\":\"ok\"") : last == 2 ? PSTR(",\"fetchLast\":\"refused\"") : last == 3 ? PSTR(",\"fetchLast\":\"failed\"") : last == 4 ? PSTR(",\"fetchLast\":\"nolocation\"") : PSTR(",\"fetchLast\":\"noconsent\""));
 }
 
 // `,"tlsGate":{"free":N,"block":N,"skipped":N}`: what the TLS heap check
@@ -351,6 +366,22 @@ template <class Out> void writeStatusRain(Out& out, const StatusRain& r) {
     }
     jsonout::raw(out, PSTR("}"));
   }
+  jsonout::raw(out, PSTR("}"));
+}
+
+// `,"calendar":{...}`. The feed address is a secret: never written here.
+template <class Out> void writeStatusCalendar(Out& out, const StatusCalendar& c) {
+  using statusout::member;
+  member(out, PSTR(",\"calendar\":{\"stage\":"), c.stage);
+  member(out, PSTR(",\"error\":"), c.error);
+  member(out, PSTR(",\"shown\":"), c.shown);
+  if (c.http) member(out, PSTR(",\"http\":"), c.http);
+  if (c.bytes) member(out, PSTR(",\"bytes\":"), c.bytes);
+  if (c.fetchMs) member(out, PSTR(",\"fetchMs\":"), c.fetchMs);
+  if (c.events) member(out, PSTR(",\"events\":"), c.events);
+  if (c.unsupported) member(out, PSTR(",\"unsupported\":"), c.unsupported);
+  if (c.hasTried) member(out, PSTR(",\"triedAgo\":"), c.triedAgo);
+  if (c.hasOk) member(out, PSTR(",\"okAgo\":"), c.okAgo);
   jsonout::raw(out, PSTR("}"));
 }
 
