@@ -38,10 +38,10 @@ const fn=(text,head)=>{const i=text.indexOf(head);assert.ok(i>=0,'not found: '+h
  assert.ok(/extern bool appModeCompiled\(uint8_t\s*\w*\)/.test(client),'StockClient.cpp declares the hook');
  assert.ok(/appModeCompiled\(/.test(fn(client,'static bool stocksWanted(')),'the want-test asks the hook');
  // The carousel with no page ticked: main.cpp's hook says whether any compiled-in
- // mode is ticked, with the same carouselHas() that carouselNext() uses.
+ // mode is ticked, with the same carouselHas() that the rotation (Carousel.h) uses.
  const pages=fn(main,'bool appCarouselHasPage(const Settings&');
  assert.ok(/for \(size_t i = 0; i < kModeCount; i\+\+\)/.test(pages),'appCarouselHasPage walks kModes');
- assert.ok(/if \(carouselHas\(s, kModes\[i\]\)\) return true;/.test(pages)&&/return false;/.test(pages),'appCarouselHasPage asks carouselHas()');
+ assert.ok(/if \(smalltv::carouselHas\(s, kModes\[i\]\)\) return true;/.test(pages)&&/return false;/.test(pages),'appCarouselHasPage asks carouselHas()');
  assert.ok(/extern bool appCarouselHasPage\(const Settings&\s*\w*\)/.test(client),'StockClient.cpp declares the second hook');
  assert.ok(/s\.carouselTicker\s*\|\|\s*!appCarouselHasPage\(s\)/.test(fn(client,'static bool stocksWanted(')),'the want-test counts a carousel with no page ticked');
  // The block is taken in stocksInit() and in the retry at the service tick, nowhere else.
@@ -73,7 +73,7 @@ const fn=(text,head)=>{const i=text.indexOf(head);assert.ok(i>=0,'not found: '+h
 // (#144): the filter is built and the result applied in noinline helpers, so
 // neither sits on the loop stack under the TLS read.
 for (const [fn,base] of [['parseWebhook','webhook'],['parseYahoo','yahoo'],
-                         ['parseCashQuote','cashQuote'],['parseCashChart','cashChart']]) {
+                         ['parseCash','cash']]) {
  for (const h of [base+'Filter',base+'Apply'])
   assert.match(client,new RegExp('__attribute__\\(\\(noinline\\)\\) static \\w+ '+h+'\\('),h+' is noinline');
  const i=client.indexOf('static bool '+fn+'(');
