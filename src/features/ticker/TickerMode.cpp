@@ -193,11 +193,12 @@ static void drawStock(const StockData& d, uint8_t pageIndex, uint8_t pageCount,
 }
 
 // ---- compact dashboard -----------------------------------------------------
-// The 240x240 panel comfortably fits six rows with a readable size-2 symbol
-// and size-2 price/percentage columns with compact horizontal spacing. MAX_SYMBOLS is 8, so a normal
-// configuration needs at most two dashboard pages. The values come entirely
-// from the existing StockData cache: changing page never causes a fetch.
-static const uint8_t DASHBOARD_ROWS = 6;
+// All tickers on one page, with a readable size-2 symbol and size-2
+// price/percentage columns with compact horizontal spacing: the rows move closer
+// together above six. The values come entirely from the existing StockData
+// cache: changing page never causes a fetch.
+static const uint8_t DASHBOARD_ROWS = 8;
+static_assert(DASHBOARD_ROWS >= MAX_SYMBOLS, "the dashboard is one page");
 
 static uint8_t dashboardPages(uint8_t n) {
   return (uint8_t)((n + DASHBOARD_ROWS - 1) / DASHBOARD_ROWS);
@@ -238,7 +239,9 @@ static void drawDashboard(const Settings& s, uint8_t pageIndex, uint8_t pageCoun
   const uint8_t first = pageIndex * DASHBOARD_ROWS;
   const uint8_t last = dashboardEnd(first, stocksCount());
   const int rowY = 39;
-  const int rowH = 30;
+  const uint8_t shown = last - first;
+  const int rowH = shown <= 6 ? 30 : shown == 7 ? 26 : 23;   // text is 16 px high
+  const int lineY = rowH == 30 ? 22 : (rowH + 16) / 2;       // divider, under the stale mark
 
   for (uint8_t i = first; i < last; i++) {
     const StockData& d = stockAt(i);
@@ -307,7 +310,7 @@ static void drawDashboard(const Settings& s, uint8_t pageIndex, uint8_t pageCoun
 
     // Subtle row divider, except after the last visible row.
     if (i + 1 < last)
-      gfx->drawFastHLine(4, y + 22, TFT_WIDTH - 8, C_DGRAY);
+      gfx->drawFastHLine(4, y + lineY, TFT_WIDTH - 8, C_DGRAY);
   }
 
   // Page indicator as text only when there is more than one page.

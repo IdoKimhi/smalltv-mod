@@ -185,6 +185,7 @@ struct RadarSettings {
   bool     showMap;       // the rain map file under the radar (ESP32, map uploaded from the Rain tab)
   uint8_t  uiScale;       // marker/text size: 0 = small, 1 = medium, 2 = large
   uint16_t minAltFt;      // hide aircraft below this altitude (ft); 0 = show all
+  uint16_t nearKm;        // carousel: skip the page with no aircraft in the air this near; 0 = always show
   uint32_t markerColor;   // RGB888 color for aircraft symbols and rim dots
   uint32_t lineColor;     // RGB888 color for rings and crosshairs
   uint32_t textColor;     // RGB888 color for aircraft info, compass, and corner labels

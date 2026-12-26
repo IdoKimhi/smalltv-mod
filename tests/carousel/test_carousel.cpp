@@ -31,8 +31,14 @@ struct Page : DisplayMode {
   void invalidate(const Settings&) override { g_calls += std::string("!") + name_ + " "; }
   void wake(const Settings&) override { g_calls += std::string("+") + name_ + " "; }
   void freeForRequest() override { g_calls += std::string("-") + name_ + " "; }
+  bool carouselReady(const Settings&) override {
+    if (!asks_) return true;
+    g_calls += std::string("?") + name_ + " ";
+    return ready_;
+  }
   const char* name_;
   uint8_t mode_;
+  bool asks_ = false, ready_ = true;
 };
 static Page ticker("ticker", MODE_STOCKS), usage("usage", MODE_USAGE), radar("radar", MODE_RADAR),
             rain("rain", MODE_RAIN), calendar("calendar", MODE_CALENDAR), ha("ha", MODE_HA),
@@ -237,6 +243,60 @@ static void testPauseEnds() {
   CHECK(c.service(s, 100000 + BTN_PAUSE_MS + 7000) == &theme);  // over: moves on at once
 }
 
+// A page with nothing to show is passed over, for this time round only.
+static void testNotReadyIsSkipped() {
+  smalltv::Carousel c(ALL, PLAIN);
+  const Settings s = ticked({&ticker, &radar, &ha});
+  radar.asks_ = true; radar.ready_ = false;
+  c.service(s, 1000);
+  CHECK(calls() == "");                                       // not asked before its turn
+  CHECK(c.service(s, 1000 + SLICE) == &ha);
+  CHECK(calls() == "-ticker ?radar +ha ");                    // memory freed first, once
+  CHECK(c.service(s, 1000 + 2 * SLICE - 1) == &ha);           // a full slice
+  CHECK(calls() == "");
+  c.service(s, 1000 + 2 * SLICE);
+  radar.ready_ = true;
+  calls();
+  CHECK(c.service(s, 1000 + 3 * SLICE) == &radar);            // back once it has something
+  CHECK(calls() == "-ticker ?radar +radar ");
+  radar.ready_ = false;
+  CHECK(c.service(s, 1000 + 4 * SLICE - 1) == &radar);        // keeps the slice it has
+  c.home(s, 100000);
+  calls();
+  c.step(s, 101000);                                          // the button skips it too
+  CHECK(c.service(s, 101000) == &ha);
+  radar.asks_ = false; radar.ready_ = true;
+}
+
+// Nothing else to show: the page stays, and asks again a slice later.
+static void testNothingElseReady() {
+  smalltv::Carousel c(ALL, PLAIN);
+  const Settings s = ticked({&ticker, &radar});
+  radar.asks_ = true; radar.ready_ = false;
+  c.service(s, 1000);
+  CHECK(c.service(s, 1000 + SLICE) == &ticker);
+  CHECK(calls() == "-ticker ?radar ");
+  CHECK(c.service(s, 1000 + 2 * SLICE - 1) == &ticker);
+  CHECK(calls() == "");
+  radar.ready_ = true;
+  CHECK(c.service(s, 1000 + 2 * SLICE) == &radar);
+  radar.asks_ = false;
+}
+
+static void testNearSetting() {
+  Settings s; s.setDefaults();
+  CHECK(s.radar.nearKm == 0);
+  JsonDocument d; d["nearKm"] = 10;
+  s.radar.fromJson(d.as<JsonObjectConst>());
+  CHECK(s.radar.nearKm == 10);
+  JsonDocument out; s.radar.toJson(out.to<JsonObject>());
+  CHECK(out["nearKm"] == 10);
+  d["nearKm"] = 999; s.radar.fromJson(d.as<JsonObjectConst>());
+  CHECK(s.radar.nearKm == 50);
+  d["nearKm"] = -3; s.radar.fromJson(d.as<JsonObjectConst>());
+  CHECK(s.radar.nearKm == 0);
+}
+
 int main() {
   void (*const tests[])() = {
     testTicks,
@@ -254,6 +314,9 @@ int main() {
     testNothingCompiledIn,
     testThemeIsHome,
     testPauseEnds,
+    testNotReadyIsSkipped,
+    testNothingElseReady,
+    testNearSetting,
   };
   for (void (*test)() : tests) {
     g_calls.clear();

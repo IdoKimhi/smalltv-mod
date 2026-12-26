@@ -55,6 +55,35 @@ static void failedPoll(const Settings& s, const std::string& text, const char* e
 static const std::string local = R"json({"lat":39.8,"lon":-105.1,"flight":"LOCAL   ","alt_baro":10000})json";
 static const std::string near = R"json({"lat":39.7001,"lon":-105.1,"flight":"NEAREST ","alt_baro":10000})json";
 static std::string feed(const char* key, const std::string& entries) { return std::string("{\"") + key + "\":[" + entries + "]}"; }
+// radarNear(): polls only when the last poll is old; the answer is about aircraft in the air.
+static bool near10(const Settings& s, const std::string& bytes, unsigned wait = 60000) {
+  ticks += wait;
+  Body body(bytes); HTTPClient::body = &body; HTTPClient::chunked = false;
+  return radarNear(s);
+}
+static void testNear(Settings s) {
+  static const std::string far = R"json({"lat":39.85,"lon":-105.1,"alt_baro":10000})json";       // 16.7 km
+  static const std::string parked = R"json({"lat":39.7002,"lon":-105.1,"alt_baro":"ground"})json";
+  const Settings before = s;
+  radarInit(s);
+  unsigned requests = HTTPClient::requests;
+  assert(near10(s, feed("ac", "")) && HTTPClient::requests == requests);      // 0: always, no poll
+  s.radar.nearKm = 10;
+  assert(near10(s, feed("ac", near)) && HTTPClient::requests == requests + 1);
+  assert(near10(s, feed("ac", ""), 59999) && HTTPClient::requests == requests + 1);  // still fresh
+  assert(!near10(s, feed("ac", ""), 1) && HTTPClient::requests == requests + 2);
+  assert(!near10(s, feed("ac", far)) && radarCount() == 1);
+  s.radar.nearKm = 17; assert(near10(s, feed("ac", far))); s.radar.nearKm = 10;
+  assert(near10(s, feed("ac", far + "," + near)));                            // the nearest counts
+  assert(!near10(s, feed("ac", parked)) && radarCount() == 1);
+  std::string lot = parked;                                                   // parked ones fill the list
+  for (int i = 0; i < 2 * MAX_AIRCRAFT; i++) lot += "," + parked;
+  assert(near10(s, feed("ac", lot + R"json(,{"lat":39.75,"lon":-105.1,"alt_baro":10000})json")));   // 5.6 km
+  assert(!near10(s, "{\"ac\":[") && radarError());                            // failed poll
+  assert(near10(s, feed("ac", near)));
+  s.radar.minAltFt = 20000; assert(!near10(s, feed("ac", near)));
+  s = before; radarInit(s);
+}
 int main() {
   Settings s; radarInit(s);
   std::ifstream sample("tests/radar/fixtures/aircraft.json");
@@ -164,6 +193,7 @@ int main() {
   assert(!radarError() && radarStage() == RADAR_FILTERED_ALL && radarSeenAc() == 1 && radarCount() == 0);
   s.radar.minAltFt = 0; poll(s, feed("ac", ""));
   assert(!radarError() && radarStage() == RADAR_NO_AC && radarSeenAc() == 0);
+  testNear(s);
   ESP.maxBlock = 4096; s.radar.source = RADAR_SRC_ADSBFI; poll(s, "");
   assert(radarStage() == RADAR_LOW_HEAP && !radarLastHttp() && !radarParseError()[0]);
   // Preserve upstream #141: disabling radar releases cached aircraft/session;

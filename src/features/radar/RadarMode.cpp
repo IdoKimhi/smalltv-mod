@@ -247,6 +247,8 @@ void RadarMode::invalidate(const Settings& s) {
   needRender_ = true;
 }
 
+bool RadarMode::carouselReady(const Settings& s) { return radarNear(s); }
+
 void RadarMode::render(const Settings& s) {
   if (radarLat(s) == 0.0f && radarLon(s) == 0.0f) {
     gfxMessage("Plane radar", "Set home location", C_YELLOW);

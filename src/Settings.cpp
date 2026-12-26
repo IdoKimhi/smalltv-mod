@@ -429,6 +429,7 @@ void RadarSettings::setDefaults() {
   showMap = true;
   uiScale = 1;            // medium
   minAltFt = 0;           // show all
+  nearKm = 0;             // always in the carousel
   markerColor = 0xFF0000;  // original red aircraft markers
   lineColor = 0x424142;    // original C_DGRAY (RGB565 0x4208)
   textColor = 0x848284;    // original C_GRAY (RGB565 0x8410)
@@ -456,6 +457,7 @@ void RadarSettings::toJson(JsonObject o) const {
   o[F("showMap")] = showMap;
   o["uiScale"]     = uiScale;
   o["minAltFt"]    = minAltFt;
+  o["nearKm"]      = nearKm;
   writeColor(o, "markerColor", markerColor);
   writeColor(o, "lineColor", lineColor);
   writeColor(o, "textColor", textColor);
@@ -500,6 +502,7 @@ void RadarSettings::fromJson(JsonObjectConst o) {
   if (o[F("showMap")].is<bool>()) showMap = o[F("showMap")];
   if (o["uiScale"].is<int>())      uiScale = constrain((int)o["uiScale"], 0, 2);
   if (o["minAltFt"].is<int>())     minAltFt = constrain((int)o["minAltFt"], 0, 60000);
+  if (o["nearKm"].is<int>())       nearKm = constrain((int)o["nearKm"], 0, 50);
   readColor(o["markerColor"], markerColor);
   readColor(o["lineColor"], lineColor);
   readColor(o["textColor"], textColor);

@@ -96,9 +96,9 @@ const page = name => {
  return vars => Math.trunc(vm.runInNewContext(expr, {DASHBOARD_ROWS:rows, ...vars}));
 };
 const pages = page('dashboardPages'), end = page('dashboardEnd');
-assert.equal(rows, 6);
+assert.equal(rows, 8);
 for (let n=0; n<=8; ++n) {
- assert.equal(pages({n}), Math.ceil(n/6));
+ assert.equal(pages({n}), Math.ceil(n/rows));
  const seen=[];
  for (let i=0;i<pages({n});++i) {
   const first=i*rows, last=end({first,count:n});
@@ -106,6 +106,18 @@ for (let n=0; n<=8; ++n) {
   for(let j=first;j<last;++j) seen.push(j);
  }
  assert.deepEqual(seen,Array.from({length:n},(_,i)=>i));
+}
+// Every row count fits the 240 px panel, with the divider under the 16 px text and
+// the stale mark (y+17, 2 px) and above the next row.
+{
+ const body = fn(mode, 'static void drawDashboard(');
+ const get = (name, vars) => Math.trunc(vm.runInNewContext(body.match(new RegExp('const int '+name+' = ([^;]+);'))[1], vars));
+ const rowY = get('rowY', {});
+ for (let shown=1; shown<=rows; ++shown) {
+  const rowH = get('rowH', {shown}), lineY = get('lineY', {rowH});
+  assert.ok(rowY + (shown-1)*rowH + 19 <= 236, shown+' rows fit');
+  assert.ok(lineY >= 19 && lineY < rowH, shown+' rows: divider between two rows');
+ }
 }
 assert.ok(mode.includes('stockDisplayChange(d, s.ticker, chg, pct)'));
 console.log('ticker wiring: all passed');

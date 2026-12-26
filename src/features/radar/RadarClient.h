@@ -6,6 +6,10 @@
 
 void radarInit(const Settings& s);       // reset + poll ASAP
 void radarService(const Settings& s);    // call often; self-times the polling
+// The carousel is about to show the radar: is an aircraft in the air within
+// s.radar.nearKm? Polls first when the last poll is over a minute old. True with
+// nearKm 0 or no home set (the page then asks for one), false when the poll failed.
+bool radarNear(const Settings& s);
 void radarForceRefresh();                // poll on the next service() call
 
 uint8_t         radarCount();            // aircraft currently held (nearest first)

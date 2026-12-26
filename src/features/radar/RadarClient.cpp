@@ -52,6 +52,10 @@ static RadarStage g_stage = RADAR_IDLE;
 static int        g_lastHttp = 0;
 static const char* g_parseError = "";  // ArduinoJson static error string; no allocation
 static uint16_t   g_seenAc = 0;
+// Distance to the nearest aircraft in the air, of the last good poll and of the
+// one being parsed. Not from the kept list: parked aircraft can fill that.
+static float      g_airKm = INFINITY;
+static float      g_airKmNew = INFINITY;
 static uint32_t   g_lastTryMs = 0;
 static String     g_lastUrl;
 
@@ -124,6 +128,7 @@ void radarInit(const Settings& s) {
   g_lastHttp = 0;
   g_parseError = "";
   g_seenAc = 0;
+  g_airKm = INFINITY;
   g_lastTryMs = 0;
   g_lastUrl = "";
 }
@@ -299,6 +304,7 @@ static void collectAircraft(const Settings& s, JsonObjectConst a,
   strlcpy(t.callsign, flight, sizeof(t.callsign));
   trimTail(t.callsign);
   geo(radarLat(s), radarLon(s), t.lat, t.lon, t.distKm, t.bearingDeg);
+  if (t.altFt > 0 && t.distKm < g_airKmNew) g_airKmNew = t.distKm;   // "ground" is 0
   insertNearest(pending, count, t);
 }
 
@@ -306,7 +312,7 @@ static bool parseAircraftArray(const Settings& s, RadarJsonInput& input,
                                JsonDocument& doc, JsonDocument& filter,
                                Aircraft* pending, uint8_t& count, uint16_t& seen) {
   if (!consumeJson(input, '[')) return false;
-  count = 0; seen = 0;
+  count = 0; seen = 0; g_airKmNew = INFINITY;
   if (input.nonSpace() == ']') { input.read(); return true; }
   for (;;) {
     if (input.nonSpace() != '{')
@@ -382,6 +388,7 @@ __attribute__((noinline)) static bool parseAdsb(const Settings& s, Stream& strea
   // incomplete arrays or trailing metadata leave the previous results intact.
   memcpy(g_heap->ac, pending->values, count * sizeof(Aircraft));
   g_count = count;
+  g_airKm = g_airKmNew;
   g_seenAc = seen;
   g_lastOkMs = millis();
   g_error = false;
@@ -471,4 +478,15 @@ void radarService(const Settings& s) {
   g_lastUrl = url;
   g_lastTryMs = millis();
   if (!fetchUrl(s, url, !useWebhook)) g_error = true;   // keep stale aircraft, flag the error
+}
+
+bool radarNear(const Settings& s) {
+  if (s.radar.nearKm == 0) return true;
+  if (radarLat(s) == 0.0f && radarLon(s) == 0.0f) return true;
+  // Older than this, the aircraft have moved on: 10 km is under a minute's flight.
+  if (g_lastTryMs == 0 || millis() - g_lastTryMs >= 60000UL) {
+    radarForceRefresh();
+    radarService(s);
+  }
+  return !g_error && g_lastOkMs != 0 && g_airKm <= (float)s.radar.nearKm;
 }

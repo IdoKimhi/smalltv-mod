@@ -107,19 +107,23 @@ class Carousel {
     return 0;
   }
 
-  // Advance to the next ticked mode (stays put if none other is ticked).
+  // Advance to the next ticked mode that has something to show (stays put if
+  // there is no other).
   void next(const Settings& s) {
+    bool freed = false;
     for (size_t hop = 1; hop <= count_; hop++) {
       size_t cand = (idx_ + hop) % count_;
       if (!carouselHas(s, modes_[cand])) continue;
-      if (cand != idx_) {
-        // The outgoing mode stops being serviced: let it give back what its
-        // next service() call can rebuild (the rain mode's city cache),
-        // so the incoming mode has the heap for its own fetch (TLS).
-        modes_[idx_]->freeForRequest();
-        idx_ = cand;
-        modes_[cand]->wake(s);
-      }
+      if (cand == idx_) return;
+      // The outgoing mode stops being serviced: let it give back what its
+      // next service() call can rebuild (the rain mode's city cache),
+      // so the incoming mode has the heap for its own fetch (TLS), which
+      // carouselReady() may already make.
+      if (!freed) modes_[idx_]->freeForRequest();
+      freed = true;
+      if (!modes_[cand]->carouselReady(s)) continue;   // nothing to show now
+      idx_ = cand;
+      modes_[cand]->wake(s);
       return;
     }
   }

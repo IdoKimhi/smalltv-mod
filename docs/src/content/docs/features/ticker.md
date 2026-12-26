@@ -7,7 +7,7 @@ The ticker is the default mode. By default it shows one symbol at a time and rot
 
 ## Multi-ticker dashboard
 
-Enable **Multi-ticker dashboard** in the Ticker tab to display up to six symbols per page. Seven or eight symbols rotate across two pages at the usual interval. The optional portfolio summary follows the last page.
+Enable **Multi-ticker dashboard** in the Ticker tab to list all symbols, up to eight, on one page. The optional portfolio summary is a second page; untick it to keep only the list.
 
 Each row shows a name (or symbol), price and percentage using the same change setting as the single-symbol view. Turn off **Name / symbol** to use symbols instead of custom names. Price, change, inverted colors and rotation dots follow your settings. Charts and their labels appear only in the single-symbol view.
 

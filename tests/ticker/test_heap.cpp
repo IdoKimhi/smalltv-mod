@@ -194,7 +194,7 @@ int main() {
   static Body body;
   networkBody() = &body;
 
-  block("Dashboard: opt-in, settings round trip and six-row pages");
+  block("Dashboard: opt-in, settings round trip, all symbols on one page");
   {
     fresh();
     Settings s = device(MODE_STOCKS, true, 8);
@@ -207,13 +207,10 @@ int main() {
     restored.fromJson(doc.as<JsonObjectConst>());
     CHECK(restored.dashboard);
     CHECK(dashboardPages(0) == 0 && dashboardPages(1) == 1);
-    CHECK(dashboardPages(6) == 1 && dashboardPages(7) == 2 && dashboardPages(8) == 2);
-    CHECK(dashboardEnd(0, 3) == 3 && dashboardEnd(0, 8) == 6 && dashboardEnd(6, 8) == 8);
+    CHECK(dashboardPages(7) == 1 && dashboardPages(MAX_SYMBOLS) == 1);
+    CHECK(dashboardEnd(0, 3) == 3 && dashboardEnd(0, 7) == 7 && dashboardEnd(0, 8) == 8);
     stocksInit(s);
-    drawDashboard(s, 0, 2);
-    CHECK(drew("MARKETS"));
-    clearScreen();
-    drawDashboard(s, 1, 2);
+    drawDashboard(s, 0, 1);
     CHECK(drew("MARKETS"));
     CHECK(blockAllocs == 1);
     char price[28] = "CAD 1234567808.00";
