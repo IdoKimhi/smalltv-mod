@@ -55,6 +55,7 @@ struct TickerSettings {
   bool showRangeLabel;
   bool showUpdatedAgo;
   bool dashboard;
+  bool dashboardGain;     // dashboard percentage: since the purchase (cost), not the change
   bool showPageDots;
   bool showPortfolio;   // P/L line on position tickers + portfolio summary page
 

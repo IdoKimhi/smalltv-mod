@@ -92,7 +92,7 @@ void gfxDrawCentered(const char* s, int, uint8_t, uint16_t) { drawn.push_back(s)
 int gfxTextW(const char* s, uint8_t size) { return int(std::strlen(s)) * 6 * size; }
 uint8_t gfxFitSize(const char*, int, uint8_t maxSize) { return maxSize; }
 String netIP() { return String("198.51.100.7"); }
-static void clearScreen() { messages.clear(); drawn.clear(); }
+static void clearScreen() { messages.clear(); drawn.clear(); g_gfx = Arduino_GFX{}; }
 static bool drew(const char* text) {
   for (const std::string& s : drawn) if (s == text) return true;
   return false;
@@ -211,11 +211,21 @@ int main() {
     CHECK(dashboardEnd(0, 3) == 3 && dashboardEnd(0, 7) == 7 && dashboardEnd(0, 8) == 8);
     stocksInit(s);
     drawDashboard(s, 0, 1);
-    CHECK(drew("MARKETS"));
+    CHECK(drew("MARKETS") && g_gfx.printed.find("SYM-0") == 0);
+    CHECK(g_gfx.printed.find("SYM-7") != std::string::npos);
     CHECK(blockAllocs == 1);
     char price[28] = "CAD 1234567808.00";
     smalltv::fitMarketPrice(price, sizeof(price), "CAD ", 1234567808.0f, 90);
     CHECK(smalltv::marketTextWidth(price) <= 90 && std::strncmp(price, "CAD ", 4) == 0);
+    std::strcpy(price, "CAD 999999.99");
+    smalltv::fitMarketPrice(price, sizeof(price), "CAD ", 999999.99f, 62);
+    CHECK(!std::strcmp(price, "CAD 1M"));
+    std::strcpy(price, "CAD 999999.94");
+    smalltv::fitMarketPrice(price, sizeof(price), "CAD ", 999999.94f, 82);
+    CHECK(!std::strcmp(price, "CAD 1M"));
+    std::strcpy(price, "CAD 0.000001");
+    smalltv::fitMarketPrice(price, sizeof(price), "CAD ", 0.000001f, 90);
+    CHECK(!std::strcmp(price, "CAD <0.01"));
     // The name takes what the price and percentage leave, 240 px across.
     const int room = smalltv::marketNameRoom("$39.03", "+1.32%", 240);
     CHECK(room == 232 - 64 - 64 && smalltv::marketNameSize("ABCDE", room) == 3);
@@ -224,6 +234,135 @@ int main() {
     CHECK(smalltv::marketNameWidth("ABCDE", 3) == 87 && smalltv::marketNameWidth("", 3) == 0);
     CHECK(smalltv::marketNameSize("ABCDE", 87) == 3 && smalltv::marketNameSize("ABCDE", 86) == 2);
     CHECK(smalltv::marketNameSize("ELEVENCHARS", 100) == 1);
+    fresh();
+  }
+
+  block("Dashboard: live rows, stale quotes, partial refresh and portfolio rotation");
+  {
+    Settings s = device(MODE_STOCKS, true, 8);
+    s.ticker.dashboard = s.ticker.showPortfolio = s.ticker.showPageDots = true;
+    s.ticker.showChange = s.ticker.showPrice = true;
+    s.ticker.rotateSec = 10;
+    s.ticker.symbols[0].qty = 1;
+    s.ticker.symbols[0].cost = 10;
+    TickerMode mode;
+    mode.begin(s);
+    for (int i = 0; i < 8; ++i) g_stocks[i].nextTryMs = millis() + 60000;
+    StockData& d = g_stocks[0];
+    d.valid = d.hasChange = d.error = true;
+    d.price = 12.5f;
+    d.change = 1;
+    d.changePct = 2.5f;
+    std::strcpy(d.currency, "$");
+    g_stocks[1].error = g_stocks[1].lowHeap = true;
+    g_stocks[2].valid = g_stocks[2].hasChange = true;
+    g_stocks[2].price = 1234567808.0f;
+    g_stocks[2].changePct = -12.34f;
+    std::strcpy(g_stocks[2].currency, "CAD ");
+    mode.service(s);
+    CHECK(drew("MARKETS") && g_gfx.dots == 2 && g_gfx.clears == 1);
+    CHECK(g_gfx.glyphs.find("+2.50%") != std::string::npos);
+    CHECK(g_gfx.glyphs.find("$12.50") != std::string::npos && g_gfx.stale == 1);
+    CHECK(g_gfx.printed.find("mem") != std::string::npos);
+    CHECK(g_gfx.glyphs.find("-12.34%CAD") != std::string::npos);
+    CHECK(g_gfx.glyphs.find('B') != std::string::npos);
+
+    clearScreen();
+    body.bytes = "{\"price\":14.5}"; body.pos = 0;
+    g_stocks[1].nextTryMs = millis();
+    mode.service(s);
+    CHECK(stockAt(1).valid && g_gfx.bands == 1 && g_gfx.lastY == 39 + 23 - 3);
+    CHECK(!g_gfx.clears && !g_gfx.dots && !drew("MARKETS"));
+    clearScreen();
+    mode.service(s);
+    CHECK(!g_gfx.bands && !g_gfx.clears);
+
+    // The longest price gone, larger names fit: every row follows, without a blank screen.
+    g_stocks[2].price = 12; std::strcpy(g_stocks[2].currency, "$");
+    body.bytes = "{\"price\":20.5}"; body.pos = 0;
+    g_stocks[7].nextTryMs = millis();
+    mode.service(s);
+    CHECK(stockAt(7).valid && g_gfx.bands == 8 && !g_gfx.clears);
+    clearScreen();
+    g_millis += 10000;
+    mode.service(s);
+    CHECK(drew("Portfolio") && g_gfx.dots == 2);
+
+    clearScreen();
+    s.ticker.showPageDots = false;
+    mode.invalidate(s);
+    mode.service(s);
+    CHECK(drew("Portfolio") && !g_gfx.dots);
+    clearScreen();
+    g_millis += 10000;
+    mode.service(s);
+    CHECK(drew("MARKETS") && !g_gfx.dots && g_gfx.printed.find('/') == std::string::npos);
+    fresh();
+  }
+
+  block("Dashboard: the gain since the purchase");
+  {
+    Settings s = device(MODE_STOCKS, true, 4);
+    CHECK(!s.ticker.dashboardGain);
+    s.ticker.dashboard = s.ticker.dashboardGain = s.ticker.showChange = true;
+    JsonDocument doc;
+    s.ticker.toJson(doc.to<JsonObject>());
+    TickerSettings restored;
+    restored.setDefaults();
+    restored.fromJson(doc.as<JsonObjectConst>());
+    CHECK(restored.dashboardGain);
+    const float cost[4] = {10, 20, 0, 1};
+    for (int i = 0; i < 4; ++i) s.ticker.symbols[i].cost = cost[i];
+    stocksInit(s);
+    for (int i = 0; i < 4; ++i) {
+      g_stocks[i].valid = g_stocks[i].hasChange = true;
+      g_stocks[i].price = 15;
+      g_stocks[i].changePct = 7;
+    }
+    const char* want[4] = {"+50.0%", "-25.0%", "--", "+1400%"};
+    const uint16_t color[4] = {C_GREEN, C_RED, C_GRAY, C_GREEN};
+    DashboardRow r;
+    for (int i = 0; i < 4; ++i) {
+      dashboardRow(stockAt(i), s, r);
+      CHECK(!std::strcmp(r.pct, want[i]) && r.pctColor == color[i]);
+    }
+    s.ticker.dashboardGain = false;                 // off: the usual change
+    dashboardRow(stockAt(0), s, r);
+    CHECK(!std::strcmp(r.pct, "+7.00%"));
+    s.ticker.dashboardGain = true; s.ticker.showChange = false;
+    dashboardRow(stockAt(0), s, r);
+    CHECK(!r.pct[0]);
+    fresh();
+  }
+
+  block("Dashboard: six symbols and portfolio share the same two dots");
+  {
+    Settings s = device(MODE_STOCKS, true, 6);
+    s.ticker.dashboard = s.ticker.showPortfolio = s.ticker.showPageDots = true;
+    s.ticker.symbols[0].qty = 1;
+    TickerMode mode;
+    mode.begin(s);
+    mode.service(s);
+    CHECK(drew("MARKETS") && g_gfx.dots == 2);
+    clearScreen();
+    g_millis += s.ticker.rotateSec * 1000UL;
+    mode.service(s);
+    CHECK(drew("Portfolio") && g_gfx.dots == 2);
+    fresh();
+  }
+
+  block("Single ticker: a settings save keeps the current symbol");
+  {
+    Settings s = device(MODE_STOCKS);
+    TickerMode mode;
+    mode.begin(s);
+    g_millis += s.ticker.rotateSec * 1000UL;
+    mode.service(s);
+    CHECK(drew("SYM-1"));
+    clearScreen();
+    mode.invalidate(s);
+    mode.service(s);
+    CHECK(drew("SYM-1"));
     fresh();
   }
 
