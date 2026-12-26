@@ -216,6 +216,14 @@ int main() {
     char price[28] = "CAD 1234567808.00";
     smalltv::fitMarketPrice(price, sizeof(price), "CAD ", 1234567808.0f, 90);
     CHECK(smalltv::marketTextWidth(price) <= 90 && std::strncmp(price, "CAD ", 4) == 0);
+    // The name takes what the price and percentage leave, 240 px across.
+    const int room = smalltv::marketNameRoom("$39.03", "+1.32%", 240);
+    CHECK(room == 232 - 64 - 64 && smalltv::marketNameSize("ABCDE", room) == 3);
+    CHECK(smalltv::marketNameRoom("", "", 240) == 232);                     // neither shown
+    CHECK(smalltv::marketNameSize("ABCDE", smalltv::marketNameRoom("$1234.56", "-12.34%", 240)) == 2);
+    CHECK(smalltv::marketNameWidth("ABCDE", 3) == 87 && smalltv::marketNameWidth("", 3) == 0);
+    CHECK(smalltv::marketNameSize("ABCDE", 87) == 3 && smalltv::marketNameSize("ABCDE", 86) == 2);
+    CHECK(smalltv::marketNameSize("ELEVENCHARS", 100) == 1);
     fresh();
   }
 

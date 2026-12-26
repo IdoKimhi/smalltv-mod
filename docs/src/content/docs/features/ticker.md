@@ -9,9 +9,9 @@ The ticker is the default mode. By default it shows one symbol at a time and rot
 
 Enable **Multi-ticker dashboard** in the Ticker tab to list all symbols, up to eight, on one page. The optional portfolio summary is a second page; untick it to keep only the list.
 
-Each row shows a name (or symbol), price and percentage using the same change setting as the single-symbol view. Turn off **Name / symbol** to use symbols instead of custom names. Price, change, inverted colors and rotation dots follow your settings. Charts and their labels appear only in the single-symbol view.
+Each row shows a name (or symbol), price and percentage using the same change setting as the single-symbol view. Names use the largest size at which every row fits, so short names or symbols give a larger list. Turn off **Name / symbol** to use symbols instead of custom names. Price, change, inverted colors and rotation dots follow your settings. Charts and their labels appear only in the single-symbol view.
 
-A pending quote shows `...`. A failed request shows `ERR` until the first quote arrives. A red underline marks a cached price after a failed refresh.
+A pending quote shows `...`. A failed request shows `ERR` until the first quote arrives. A red bar at the left edge marks a cached price after a failed refresh.
 
 ## What it shows
 

@@ -107,16 +107,16 @@ for (let n=0; n<=8; ++n) {
  }
  assert.deepEqual(seen,Array.from({length:n},(_,i)=>i));
 }
-// Every row count fits the 240 px panel, with the divider under the 16 px text and
-// the stale mark (y+17, 2 px) and above the next row.
+// Every row count fits the 240 px panel, with the divider clear of the largest
+// name (size 3, 21 px of ink from y-3) in its own row and in the next.
 {
  const body = fn(mode, 'static void drawDashboard(');
  const get = (name, vars) => Math.trunc(vm.runInNewContext(body.match(new RegExp('const int '+name+' = ([^;]+);'))[1], vars));
  const rowY = get('rowY', {});
  for (let shown=1; shown<=rows; ++shown) {
   const rowH = get('rowH', {shown}), lineY = get('lineY', {rowH});
-  assert.ok(rowY + (shown-1)*rowH + 19 <= 236, shown+' rows fit');
-  assert.ok(lineY >= 19 && lineY < rowH, shown+' rows: divider between two rows');
+  assert.ok(rowY + (shown-1)*rowH + 18 <= 236, shown+' rows fit');
+  assert.ok(lineY >= 18 && lineY < rowH-3, shown+' rows: divider between two rows');
  }
 }
 assert.ok(mode.includes('stockDisplayChange(d, s.ticker, chg, pct)'));

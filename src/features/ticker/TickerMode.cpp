@@ -219,13 +219,32 @@ static void drawMarketText(Arduino_GFX* gfx, const char* text, int x, int y,
   }
 }
 
+// What one row says; price and percentage are empty when not shown.
+struct DashboardRow { char name[12], price[28], pct[12]; uint16_t pctColor; };
+
+static void dashboardRow(const StockData& d, const Settings& s, DashboardRow& r) {
+  snprintf(r.name, sizeof(r.name), "%.11s", s.ticker.showName && d.name[0] ? d.name : d.symbol);
+  r.price[0] = r.pct[0] = 0;
+  r.pctColor = C_GRAY;
+  if (!d.valid) return;
+  if (s.ticker.showPrice) {
+    char num[20];
+    fmtPrice(d.price, num, sizeof(num));
+    snprintf(r.price, sizeof(r.price), "%s%s", d.currency, num);
+  }
+  if (!s.ticker.showChange) return;
+  // Use the same change basis as the single-symbol view.
+  float chg, pct;
+  if (stockDisplayChange(d, s.ticker, chg, pct)) {
+    snprintf(r.pct, sizeof(r.pct), "%+.2f%%", pct);
+    r.pctColor = (chg >= 0) != s.ticker.colorInverted ? C_GREEN : C_RED;
+  } else strcpy(r.pct, "--");
+}
+
 static void drawDashboard(const Settings& s, uint8_t pageIndex, uint8_t pageCount) {
   Arduino_GFX* gfx = gfxDev();
   if (!gfx) return;
   gfx->fillScreen(C_BLACK);
-
-  uint16_t upC   = s.ticker.colorInverted ? C_RED : C_GREEN;
-  uint16_t downC = s.ticker.colorInverted ? C_GREEN : C_RED;
 
   // Header and page dots.
   gfxDrawCentered("MARKETS", 5, 3, C_WHITE);
@@ -241,27 +260,34 @@ static void drawDashboard(const Settings& s, uint8_t pageIndex, uint8_t pageCoun
   const int rowY = 39;
   const uint8_t shown = last - first;
   const int rowH = shown <= 6 ? 30 : shown == 7 ? 26 : 23;   // text is 16 px high
-  const int lineY = rowH == 30 ? 22 : (rowH + 16) / 2;       // divider, under the stale mark
+  const int lineY = rowH == 30 ? 22 : (rowH + 16) / 2;       // divider, under the largest name
+
+  // One size for all names: the largest that fits every row. A name too long
+  // even for size 2 gets size 1 and does not pull the others down with it.
+  DashboardRow r;
+  int listSize = 3;
+  for (uint8_t i = first; i < last; i++) {
+    dashboardRow(stockAt(i), s, r);
+    const int fits = smalltv::marketNameSize(r.name, smalltv::marketNameRoom(r.price, r.pct, TFT_WIDTH));
+    if (fits < listSize) listSize = 2;
+  }
 
   for (uint8_t i = first; i < last; i++) {
     const StockData& d = stockAt(i);
     int y = rowY + (i - first) * rowH;
+    dashboardRow(d, s, r);
 
-    // Symbol/name: keep this column readable and prevent long names from
-    // colliding with the price column.
-    const char* label = s.ticker.showName && d.name[0] ? d.name : d.symbol;
-    char nm[12];
-    snprintf(nm, sizeof(nm), "%.11s", label);
-    gfx->setTextColor(C_WHITE);
-    const int PRICE_LEFT = 60;
-    const int NAME_MAX_W = PRICE_LEFT - 4 - 2;
-    // Use a smaller font for labels that would run into the price column.
-    uint8_t nameSize = gfxTextW(nm, 2) <= NAME_MAX_W ? 2 : 1;
-    while (nm[0] && gfxTextW(nm, nameSize) > NAME_MAX_W)
-      nm[strlen(nm) - 1] = 0;
+    int room = smalltv::marketNameRoom(r.price, r.pct, TFT_WIDTH);
+    if (room < smalltv::MARKET_NAME_MIN) room = smalltv::MARKET_NAME_MIN;
+    int nameSize = smalltv::marketNameSize(r.name, room);
+    if (nameSize > listSize) nameSize = listSize;
+    while (smalltv::marketNameWidth(r.name, nameSize) > room) r.name[strlen(r.name) - 1] = 0;
+    const int nameW = smalltv::marketNameWidth(r.name, nameSize);
     gfx->setTextSize(nameSize);
-    gfx->setCursor(4, y);
-    gfx->print(nm);
+    gfx->setTextColor(C_WHITE);
+    // Centred on the 14 px of a size-2 glyph; the smallest size stays at the top.
+    gfx->setCursor(smalltv::MARKET_MARGIN, nameSize == 3 ? y - 3 : y);
+    gfx->print(r.name);
 
     if (!d.valid) {
       const char* st = d.error ? "ERR" : "...";
@@ -269,44 +295,21 @@ static void drawDashboard(const Settings& s, uint8_t pageIndex, uint8_t pageCoun
       gfx->setTextColor(d.error ? C_RED : C_GRAY);
       gfx->setCursor(TFT_WIDTH - gfxTextW(st, 1) - 4, y + 4);
       gfx->print(st);
-      continue;
-    }
-
-    // Use the same change basis as the single-symbol view.
-    float chg, pct;
-    bool has = s.ticker.showChange && stockDisplayChange(d, s.ticker, chg, pct);
-    bool up = has ? (chg >= 0) : true;
-    uint16_t trendC = !has ? C_GRAY : (up ? upC : downC);
-
-    char num[20], priceLine[28], pctLine[12];
-    fmtPrice(d.price, num, sizeof(num));
-    snprintf(priceLine, sizeof(priceLine), "%s%s", d.currency, num);
-    if (!s.ticker.showChange) pctLine[0] = 0;
-    else if (has) snprintf(pctLine, sizeof(pctLine), "%+.2f%%", pct);
-    else     strcpy(pctLine, "--");
-
-    // Reserve the first 60 pixels for the label. Keep the regular spacing for
-    // the percentage unless compact spacing is needed to make room.
-    constexpr int gap = 4;
-    const int right = TFT_WIDTH - 4;
-    int pctX = right - gfxTextW(pctLine, 2);
-    const bool compactPct = smalltv::marketTextWidth(priceLine) > pctX - PRICE_LEFT - gap;
-    if (compactPct) {
-      pctX = right - smalltv::marketTextWidth(pctLine);
-      drawMarketText(gfx, pctLine, pctX, y, trendC);
     } else {
-      gfx->setTextSize(2);
-      gfx->setTextColor(trendC);
-      gfx->setCursor(pctX, y);
-      gfx->print(pctLine);
+      int right = TFT_WIDTH - smalltv::MARKET_MARGIN;
+      if (r.pct[0]) {
+        right -= smalltv::marketTextWidth(r.pct);
+        drawMarketText(gfx, r.pct, right, y, r.pctColor);
+        right -= smalltv::MARKET_GAP;
+      }
+      if (r.price[0]) {
+        smalltv::fitMarketPrice(r.price, sizeof(r.price), d.currency, d.price,
+                                right - smalltv::MARKET_MARGIN - nameW - smalltv::MARKET_GAP);
+        drawMarketText(gfx, r.price, right - smalltv::marketTextWidth(r.price), y, C_WHITE);
+      }
+      // A cached quote remains readable but is explicitly flagged as stale.
+      if (d.error) gfx->fillRect(0, y, 2, 14, C_RED);
     }
-    smalltv::fitMarketPrice(priceLine, sizeof(priceLine), d.currency, d.price,
-                            pctX - PRICE_LEFT - gap);
-    const int px = pctX - smalltv::marketTextWidth(priceLine) - gap;
-    if (s.ticker.showPrice && px >= PRICE_LEFT) drawMarketText(gfx, priceLine, px, y, C_WHITE);
-
-    // A cached quote remains readable but is explicitly flagged as stale.
-    if (d.error) gfx->fillRect(4, y + 17, 12, 2, C_RED);
 
     // Subtle row divider, except after the last visible row.
     if (i + 1 < last)
